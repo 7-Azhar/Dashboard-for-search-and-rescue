@@ -1,0 +1,901 @@
+<!-- <!doctype html>
+<html>
+<head>
+  <title>SAR Drone Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .layout { display: flex; gap: 20px; }
+    .video { flex: 2; }
+    .side { flex: 1; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #ccc; padding: 4px; font-size: 12px; }
+    .detection { background: #e8f5e8; }
+  </style>
+</head>
+<body>
+  <h1>SAR Drone Monitoring Dashboard</h1>
+  <div class="layout">
+    <div class="video">
+      <h3>Live Camera Feed</h3>
+      <img id="video" src="/video_feed" width="640">
+    </div>
+    <div class="side">
+      <h3>Current Detection Info</h3>
+      <p><b>Timestamp:</b> <span id="ts">-</span></p>
+      <p><b>Location:</b> <span id="loc">-</span></p>
+      <p><b>Total Detections:</b> <span id="count">-</span></p>
+
+      <h4>Latest Detections</h4>
+      <table>
+        <thead>
+          <tr>
+            <th>Class</th>
+            <th>Conf</th>
+            <th>Box (x1,y1,x2,y2)</th>
+            <th>Area</th>
+          </tr>
+        </thead>
+        <tbody id="det-table">
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    async function fetchLive() {
+  try {
+    const res = await fetch('/live');
+    const data = await res.json();
+
+    // Metadata
+    document.getElementById('ts').innerText = data.timestamp || 'No data';
+    document.getElementById('loc').innerText = data.lat && data.lon 
+      ? `${data.lat.toFixed(4)}, ${data.lon.toFixed(4)}` 
+      : 'No GPS';
+    document.getElementById('count').innerText = data.num_detections || 0;
+
+    // Show ALL detections (not just latest frame)
+    const tbody = document.getElementById('det-table');
+    tbody.innerHTML = '';
+    
+    (data.detections || []).forEach(det => {
+      const bbox = det.bbox || [];
+      const bbox_str = bbox.length === 4 
+        ? `[${bbox[0]},${bbox[1]},${bbox[2]},${bbox[3]}]`
+        : 'N/A';
+      
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${det.class_name || 'unknown'}</td>
+        <td>${(det.confidence || 0).toFixed(2)}</td>
+        <td>${bbox_str}</td>
+        <td>${det.area || '-'}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  } catch (e) {
+    console.error('Dashboard update failed:', e);
+  }
+}
+
+    // Poll every 1 second
+    fetchLive();  // Initial load
+    setInterval(fetchLive, 1000);
+  </script>
+</body>
+</html> -->
+
+
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAR Mission Dashboard</title>
+  <link rel="preconnect" href="https://api.fontshare.com">
+  <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <style>
+    :root {
+      --text-xs: clamp(0.75rem, 0.7rem + 0.25vw, 0.875rem);
+      --text-sm: clamp(0.875rem, 0.8rem + 0.35vw, 1rem);
+      --text-base: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+      --text-lg: clamp(1.125rem, 1rem + 0.75vw, 1.5rem);
+      --text-xl: clamp(1.5rem, 1.2rem + 1.25vw, 2.25rem);
+      --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 0.75rem; --space-4: 1rem;
+      --space-5: 1.25rem; --space-6: 1.5rem; --space-8: 2rem; --space-10: 2.5rem;
+      --space-12: 3rem; --space-16: 4rem;
+      --color-bg: #f7f6f2; --color-surface: #f9f8f5; --color-surface-2: #fbfbf9;
+      --color-surface-offset: #f3f0ec; --color-border: #d4d1ca; --color-divider: #dcd9d5;
+      --color-text: #28251d; --color-text-muted: #7a7974; --color-text-inverse: #f9f8f4;
+      --color-primary: #01696f; --color-primary-hover: #0c4e54; --color-primary-highlight: #cedcd8;
+      --color-success: #437a22; --color-warning: #964219; --color-error: #a12c7b; --color-blue: #006494;
+      --radius-sm: 0.375rem; --radius-md: 0.5rem; --radius-lg: 0.75rem; --radius-xl: 1rem; --radius-full: 9999px;
+      --shadow-sm: 0 1px 2px rgba(40,37,29,0.06); --shadow-md: 0 4px 12px rgba(40,37,29,0.08); --shadow-lg: 0 12px 32px rgba(40,37,29,0.12);
+      --transition-interactive: 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      --font-body: 'Satoshi', Inter, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      font-family: var(--font-body);
+      font-size: var(--text-base);
+      color: var(--color-text);
+      background:
+        radial-gradient(circle at top right, rgba(1,105,111,0.08), transparent 22%),
+        linear-gradient(180deg, #f8f7f3 0%, #f2f0eb 100%);
+    }
+    .dashboard {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      grid-template-rows: 76px 1fr;
+      height: 100dvh;
+    }
+    .sidebar {
+      grid-row: 1 / -1;
+      background: rgba(249,248,245,0.9);
+      border-right: 1px solid rgba(40,37,29,0.1);
+      padding: var(--space-6);
+      overflow-y: auto;
+      backdrop-filter: blur(12px);
+    }
+    .brand {
+      display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-8);
+    }
+    .brand svg { width: 36px; height: 36px; color: var(--color-primary); }
+    .brand-text h1 { font-size: var(--text-lg); line-height: 1.1; font-weight: 900; }
+    .brand-text p { font-size: var(--text-xs); color: var(--color-text-muted); margin-top: var(--space-1); }
+    .side-section { margin-bottom: var(--space-8); }
+    .section-label {
+      font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.12em; color: var(--color-text-muted); margin-bottom: var(--space-3);
+    }
+    .status-list { display: grid; gap: var(--space-3); }
+    .status-card {
+      background: var(--color-surface-2); border: 1px solid rgba(40,37,29,0.08); border-radius: var(--radius-lg); padding: var(--space-4);
+      box-shadow: var(--shadow-sm);
+    }
+    .status-card strong { display: block; font-size: var(--text-sm); margin-bottom: var(--space-1); }
+    .status-card span { font-size: var(--text-xs); color: var(--color-text-muted); }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-full);
+      background: rgba(67,122,34,0.12); color: var(--color-success); font-size: var(--text-xs); font-weight: 700;
+    }
+    .status-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .header {
+      grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+      padding: 0 var(--space-6); border-bottom: 1px solid rgba(40,37,29,0.08); background: rgba(247,246,242,0.8); backdrop-filter: blur(12px);
+    }
+    .header h2 { font-size: var(--text-xl); font-weight: 900; letter-spacing: -0.03em; }
+    .header p { color: var(--color-text-muted); font-size: var(--text-sm); margin-top: var(--space-1); }
+    .header-meta { text-align: right; font-variant-numeric: tabular-nums lining-nums; }
+    .main {
+      grid-column: 2; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-6);
+    }
+    .hero-grid {
+      display: grid; grid-template-columns: 1.3fr 0.9fr; gap: var(--space-6); margin-bottom: var(--space-6);
+    }
+    .panel {
+      background: rgba(251,251,249,0.92); border: 1px solid rgba(40,37,29,0.08); border-radius: var(--radius-xl);
+      box-shadow: var(--shadow-md); padding: var(--space-5);
+    }
+    .panel-header { display:flex; justify-content:space-between; align-items:flex-start; gap: var(--space-4); margin-bottom: var(--space-4); }
+    .panel-title { font-size: var(--text-lg); font-weight: 800; }
+    .panel-subtitle { font-size: var(--text-sm); color: var(--color-text-muted); margin-top: var(--space-1); }
+    .map-wrap { height: 430px; border-radius: calc(var(--radius-xl) - var(--space-2)); overflow: hidden; border: 1px solid rgba(40,37,29,0.08); }
+    #map { width: 100%; height: 100%; }
+    .legend { display:flex; gap: var(--space-3); flex-wrap:wrap; margin-top: var(--space-4); }
+    .legend-item { display:flex; align-items:center; gap:8px; font-size: var(--text-xs); color: var(--color-text-muted); }
+    .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .metrics { display:grid; gap: var(--space-4); }
+    .metric-card {
+      padding: var(--space-4); border-radius: var(--radius-lg); background: linear-gradient(180deg, rgba(1,105,111,0.06), rgba(1,105,111,0.01)); border: 1px solid rgba(1,105,111,0.12);
+    }
+    .metric-label { font-size: var(--text-xs); color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.08em; }
+    .metric-value { font-size: clamp(1.6rem, 1.4rem + 1vw, 2.2rem); font-weight: 900; margin-top: var(--space-2); font-variant-numeric: tabular-nums lining-nums; }
+    .metric-note { margin-top: var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
+    .detail-grid { display:grid; grid-template-columns: 1fr 1fr; gap: var(--space-6); }
+    .info-list { display:grid; gap: var(--space-3); }
+    .info-row {
+      display:flex; justify-content:space-between; gap: var(--space-4); padding: var(--space-3) 0; border-bottom: 1px solid rgba(40,37,29,0.08); font-variant-numeric: tabular-nums lining-nums;
+    }
+    .info-row:last-child { border-bottom: 0; }
+    .info-row dt { color: var(--color-text-muted); font-size: var(--text-sm); }
+    .info-row dd { font-weight: 700; text-align: right; }
+    .table-wrap { overflow:auto; border-radius: var(--radius-lg); border: 1px solid rgba(40,37,29,0.08); }
+    table { width:100%; border-collapse: collapse; font-size: var(--text-sm); }
+    thead th {
+      position: sticky; top: 0; background: var(--color-surface-offset); color: var(--color-text-muted); text-align: left;
+      font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.08em; padding: 14px 16px;
+    }
+    tbody td { padding: 14px 16px; border-top: 1px solid rgba(40,37,29,0.08); vertical-align: top; }
+    tbody tr:hover { background: rgba(1,105,111,0.04); }
+    .badge {
+      display:inline-flex; align-items:center; padding: 6px 10px; border-radius: var(--radius-full); font-size: var(--text-xs); font-weight: 700;
+      background: rgba(1,105,111,0.1); color: var(--color-primary);
+    }
+    .empty {
+      display:flex; align-items:center; justify-content:center; min-height: 220px; color: var(--color-text-muted); font-size: var(--text-sm);
+      border: 1px dashed rgba(40,37,29,0.12); border-radius: var(--radius-lg); background: rgba(243,240,236,0.35);
+    }
+    @media (max-width: 1100px) {
+      html, body { overflow: auto; }
+      .dashboard { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; height: auto; }
+      .sidebar { grid-row: auto; border-right: 0; border-bottom: 1px solid rgba(40,37,29,0.08); }
+      .header, .main { grid-column: 1; }
+      .hero-grid, .detail-grid { grid-template-columns: 1fr; }
+      .header { position: sticky; top: 0; z-index: 10; }
+    }
+  </style>
+</head>
+<body>
+  <div class="dashboard">
+    <aside class="sidebar" aria-label="Mission summary sidebar">
+      <div class="brand">
+        <svg viewBox="0 0 48 48" fill="none" aria-label="SAR logo">
+          <rect x="6" y="6" width="36" height="36" rx="10" stroke="currentColor" stroke-width="3"></rect>
+          <path d="M15 30L24 15L33 30" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"></path>
+          <circle cx="24" cy="24" r="3.5" fill="currentColor"></circle>
+        </svg>
+        <div class="brand-text">
+          <h1>SAR Mission Desk</h1>
+          <p>Ground response interface</p>
+        </div>
+      </div>
+
+      <section class="side-section">
+        <div class="section-label">System state</div>
+        <div class="status-list">
+          <div class="status-card">
+            <strong>Detection stream</strong>
+            <span id="streamState">Waiting for field data</span>
+          </div>
+          <div class="status-card">
+            <strong>Operator view</strong>
+            <span>Heat zones, pins, and incident table</span>
+          </div>
+          <div class="status-card">
+            <strong>Mission readiness</strong>
+            <span class="status-pill">Faculty demo ready</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="side-section">
+        <div class="section-label">How to read</div>
+        <div class="status-list">
+          <div class="status-card"><strong>Red pins</strong><span>High-confidence person detections</span></div>
+          <div class="status-card"><strong>Amber ring</strong><span>Detection density hotspot zone</span></div>
+          <div class="status-card"><strong>Detection log</strong><span>Latest verified events for operator review</span></div>
+        </div>
+      </section>
+    </aside>
+
+    <header class="header">
+      <div>
+        <h2>Search and Rescue Dashboard</h2>
+        <p>Human detection events with geospatial awareness for field response</p>
+      </div>
+      <div class="header-meta">
+        <div style="font-size: var(--text-xs); color: var(--color-text-muted); text-transform: uppercase; letter-spacing: .08em;">Last update</div>
+        <div id="headerTime" style="font-weight:800;">No data</div>
+      </div>
+    </header>
+
+    <main class="main">
+      <section class="hero-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">Detection Map</div>
+              <div class="panel-subtitle">Nearby detections shown as pins with a visual hotspot overlay</div>
+            </div>
+            <span class="badge">Geo view</span>
+          </div>
+          <div class="map-wrap"><div id="map" aria-label="Detection map"></div></div>
+          <div class="legend">
+            <div class="legend-item"><span class="legend-dot" style="background:#a13544"></span>Detection pin</div>
+            <div class="legend-item"><span class="legend-dot" style="background:#d19900"></span>Hotspot zone</div>
+            <div class="legend-item"><span class="legend-dot" style="background:#01696f"></span>Latest drone position</div>
+          </div>
+        </article>
+
+        <aside class="metrics">
+          <section class="metric-card">
+            <div class="metric-label">Current Detection Info</div>
+            <div class="metric-value" id="count">0</div>
+            <div class="metric-note">Total detections in recent monitoring window</div>
+          </section>
+          <section class="metric-card">
+            <div class="metric-label">Timestamp</div>
+            <div class="metric-value" id="ts" style="font-size:1.35rem;">No data</div>
+            <div class="metric-note">Most recent event received from inference pipeline</div>
+          </section>
+          <section class="metric-card">
+            <div class="metric-label">Location</div>
+            <div class="metric-value" id="loc" style="font-size:1.35rem;">No GPS</div>
+            <div class="metric-note">Latest drone coordinates used for event placement</div>
+          </section>
+          <section class="metric-card">
+            <div class="metric-label">High confidence</div>
+            <div class="metric-value" id="highConf">0</div>
+            <div class="metric-note">Events above confidence threshold 0.75</div>
+          </section>
+        </aside>
+      </section>
+
+      <section class="detail-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">Mission Snapshot</div>
+              <div class="panel-subtitle">Quick operator-readable status summary</div>
+            </div>
+          </div>
+          <dl class="info-list">
+            <div class="info-row"><dt>Timestamp</dt><dd id="infoTs">No data</dd></div>
+            <div class="info-row"><dt>Location</dt><dd id="infoLoc">No GPS</dd></div>
+            <div class="info-row"><dt>Total Detections</dt><dd id="infoCount">0</dd></div>
+            <div class="info-row"><dt>Tracked Pins</dt><dd id="infoPins">0</dd></div>
+            <div class="info-row"><dt>Hotspot Radius</dt><dd>25 m visual cluster</dd></div>
+          </dl>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <div class="panel-title">Latest Detections</div>
+              <div class="panel-subtitle">Class, confidence, box coordinates, and region size</div>
+            </div>
+            <span class="badge">Recent 10</span>
+          </div>
+          <div id="tableState" class="table-wrap">
+            <table aria-label="Latest detections table">
+              <thead>
+                <tr>
+                  <th>Class</th>
+                  <th>Conf</th>
+                  <th>Box (x1,y1,x2,y2)</th>
+                  <th>Area</th>
+                </tr>
+              </thead>
+              <tbody id="det-table"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script>
+    const map = L.map('map', { zoomControl: true }).setView([17.7000, 83.3000], 16);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    let detectionMarkers = [];
+    let hotspotCircles = [];
+    let latestDroneMarker = null;
+
+    const pinIcon = L.divIcon({
+      className: 'custom-pin',
+      html: '<div style="width:16px;height:16px;border-radius:50%;background:#a13544;border:3px solid rgba(249,248,244,0.95);box-shadow:0 0 0 6px rgba(161,53,68,0.16)"></div>',
+      iconSize: [16,16],
+      iconAnchor: [8,8]
+    });
+
+    const droneIcon = L.divIcon({
+      className: 'drone-pin',
+      html: '<div style="width:18px;height:18px;border-radius:50%;background:#01696f;border:3px solid rgba(249,248,244,0.95);box-shadow:0 0 0 8px rgba(1,105,111,0.12)"></div>',
+      iconSize: [18,18],
+      iconAnchor: [9,9]
+    });
+
+    function formatTime(ts) {
+      if (!ts) return 'No data';
+      const d = new Date(ts);
+      return isNaN(d.getTime()) ? ts : d.toLocaleString();
+    }
+
+    function formatCoord(lat, lon) {
+      if (lat === null || lon === null || lat === undefined || lon === undefined) return 'No GPS';
+      return `${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}`;
+    }
+
+    function createNearbyPoint(baseLat, baseLon, index) {
+      const angle = (index * 47) * Math.PI / 180;
+      const radius = 0.00012 + (index % 3) * 0.00004;
+      return {
+        lat: Number(baseLat) + Math.sin(angle) * radius,
+        lon: Number(baseLon) + Math.cos(angle) * radius
+      };
+    }
+
+    async function fetchLive() {
+      try {
+        const res = await fetch('/live');
+        const data = await res.json();
+
+        const ts = formatTime(data.timestamp);
+        const coord = formatCoord(data.lat, data.lon);
+        const detections = data.detections || [];
+        const highConf = detections.filter(det => (det.confidence || 0) >= 0.75).length;
+
+        document.getElementById('ts').innerText = ts;
+        document.getElementById('loc').innerText = coord;
+        document.getElementById('count').innerText = data.num_detections || 0;
+        document.getElementById('highConf').innerText = highConf;
+        document.getElementById('infoTs').innerText = ts;
+        document.getElementById('infoLoc').innerText = coord;
+        document.getElementById('infoCount').innerText = data.num_detections || 0;
+        document.getElementById('infoPins').innerText = detections.length;
+        document.getElementById('headerTime').innerText = ts;
+        document.getElementById('streamState').innerText = data.timestamp ? 'Receiving detections from mission pipeline' : 'Waiting for field data';
+
+        const tbody = document.getElementById('det-table');
+        tbody.innerHTML = '';
+
+        if (!detections.length) {
+          document.getElementById('tableState').innerHTML = '<div class="empty">No detection events available yet. Start the mission pipeline to populate this panel.</div>';
+        } else {
+          document.getElementById('tableState').innerHTML = `
+            <table aria-label="Latest detections table">
+              <thead>
+                <tr>
+                  <th>Class</th>
+                  <th>Conf</th>
+                  <th>Box (x1,y1,x2,y2)</th>
+                  <th>Area</th>
+                </tr>
+              </thead>
+              <tbody id="det-table"></tbody>
+            </table>`;
+          const body = document.getElementById('det-table');
+          detections.forEach(det => {
+            const bbox = det.bbox || [];
+            const bboxStr = bbox.length === 4 ? `[${bbox[0]}, ${bbox[1]}, ${bbox[2]}, ${bbox[3]}]` : 'N/A';
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td><span class="badge">${det.class_name || 'unknown'}</span></td>
+              <td>${Number(det.confidence || 0).toFixed(2)}</td>
+              <td>${bboxStr}</td>
+              <td>${det.area || '-'}</td>`;
+            body.appendChild(tr);
+          });
+        }
+
+        detectionMarkers.forEach(m => map.removeLayer(m));
+        hotspotCircles.forEach(c => map.removeLayer(c));
+        detectionMarkers = [];
+        hotspotCircles = [];
+
+        if (latestDroneMarker) map.removeLayer(latestDroneMarker);
+        if (data.lat !== null && data.lon !== null && data.lat !== undefined && data.lon !== undefined) {
+          latestDroneMarker = L.marker([data.lat, data.lon], { icon: droneIcon }).addTo(map).bindPopup('Latest drone position');
+          map.setView([data.lat, data.lon], 17);
+
+          detections.forEach((det, index) => {
+            const point = createNearbyPoint(data.lat, data.lon, index);
+            const marker = L.marker([point.lat, point.lon], { icon: pinIcon }).addTo(map)
+              .bindPopup(`${det.class_name || 'object'}<br>Conf: ${Number(det.confidence || 0).toFixed(2)}<br>Area: ${det.area || '-'}`);
+            detectionMarkers.push(marker);
+
+            const hotspot = L.circle([point.lat, point.lon], {
+              radius: Math.max(12, Math.min(35, Math.sqrt(Number(det.area || 144)) * 0.45)),
+              color: '#d19900', fillColor: '#d19900', fillOpacity: 0.18, weight: 1.5
+            }).addTo(map);
+            hotspotCircles.push(hotspot);
+          });
+        }
+      } catch (e) {
+        console.error('Dashboard update failed:', e);
+      }
+    }
+
+    fetchLive();
+    setInterval(fetchLive, 1500);
+  </script>
+</body>
+</html>
+
+<!-- 
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SAR Command Dashboard</title>
+  <link rel="preconnect" href="https://api.fontshare.com">
+  <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #121821;
+      --panel-2: #18202b;
+      --panel-3: #0f151d;
+      --border: rgba(173, 188, 204, 0.14);
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --primary: #2dd4bf;
+      --primary-soft: rgba(45, 212, 191, 0.14);
+      --danger: #fb7185;
+      --warning: #fbbf24;
+      --info: #60a5fa;
+      --success: #4ade80;
+      --shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+      --radius: 18px;
+      --radius-sm: 12px;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: radial-gradient(circle at top right, rgba(45,212,191,0.12), transparent 25%), #0d1117; color: var(--text); font-family: 'Satoshi', sans-serif; }
+    body { overflow: hidden; }
+    .app {
+      height: 100dvh;
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      grid-template-rows: 78px 1fr;
+    }
+    .sidebar {
+      grid-row: 1 / -1;
+      background: linear-gradient(180deg, rgba(18,24,33,0.98), rgba(15,21,29,0.98));
+      border-right: 1px solid var(--border);
+      padding: 24px;
+      overflow-y: auto;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 28px; }
+    .logo {
+      width: 42px; height: 42px; border-radius: 14px; display: grid; place-items: center;
+      background: linear-gradient(135deg, rgba(45,212,191,0.22), rgba(96,165,250,0.18));
+      border: 1px solid rgba(45,212,191,0.22);
+      box-shadow: var(--shadow);
+    }
+    .logo svg { width: 24px; height: 24px; color: var(--primary); }
+    .brand h1 { margin: 0; font-size: 1.08rem; font-weight: 900; letter-spacing: 0.01em; }
+    .brand p { margin: 4px 0 0; color: var(--muted); font-size: 0.82rem; }
+    .side-block { margin-bottom: 26px; }
+    .label { color: var(--muted); text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.72rem; margin-bottom: 12px; }
+    .info-card {
+      background: rgba(24,32,43,0.9);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px 15px;
+      margin-bottom: 12px;
+    }
+    .info-card strong { display: block; margin-bottom: 6px; font-size: 0.95rem; }
+    .info-card span { color: var(--muted); font-size: 0.84rem; line-height: 1.5; }
+    .online {
+      display: inline-flex; align-items: center; gap: 8px; background: rgba(74,222,128,0.12); color: var(--success);
+      border: 1px solid rgba(74,222,128,0.18); border-radius: 999px; padding: 8px 12px; font-size: 0.8rem; font-weight: 700;
+    }
+    .online::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .header {
+      grid-column: 2;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 28px; border-bottom: 1px solid var(--border);
+      background: rgba(13,17,23,0.88); backdrop-filter: blur(12px);
+    }
+    .header h2 { margin: 0; font-size: 1.6rem; font-weight: 900; }
+    .header p { margin: 4px 0 0; color: var(--muted); }
+    .timestamp-box { text-align: right; }
+    .timestamp-box .t-label { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.12em; }
+    .timestamp-box .t-value { margin-top: 5px; font-weight: 800; }
+    .main { grid-column: 2; overflow-y: auto; padding: 28px; }
+    .top-grid { display: grid; grid-template-columns: 1.25fr 0.85fr; gap: 24px; margin-bottom: 24px; }
+    .panel {
+      background: linear-gradient(180deg, rgba(18,24,33,0.98), rgba(15,21,29,0.98));
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 20px;
+    }
+    .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+    .panel-head h3 { margin: 0; font-size: 1.08rem; }
+    .panel-head p { margin: 6px 0 0; color: var(--muted); font-size: 0.9rem; }
+    .pill {
+      background: var(--primary-soft); color: var(--primary); border: 1px solid rgba(45,212,191,0.16);
+      padding: 7px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+    }
+    #map { height: 460px; width: 100%; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 14px; color: var(--muted); font-size: 0.8rem; }
+    .legend span { display: inline-flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .stats { display: grid; gap: 14px; }
+    .stat-card {
+      background: linear-gradient(180deg, rgba(24,32,43,0.92), rgba(18,24,33,0.92));
+      border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+    }
+    .stat-label { color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.72rem; }
+    .stat-value { margin-top: 10px; font-size: 1.8rem; font-weight: 900; }
+    .stat-note { margin-top: 6px; color: var(--muted); font-size: 0.82rem; line-height: 1.45; }
+    .bottom-grid { display: grid; grid-template-columns: 0.88fr 1.12fr; gap: 24px; }
+    .snapshot { display: grid; gap: 12px; }
+    .snap-row {
+      display: flex; justify-content: space-between; gap: 16px;
+      padding: 12px 0; border-bottom: 1px solid var(--border);
+    }
+    .snap-row:last-child { border-bottom: 0; }
+    .snap-row dt { color: var(--muted); }
+    .snap-row dd { margin: 0; font-weight: 800; text-align: right; }
+    .table-shell { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; }
+    thead th {
+      background: rgba(96,165,250,0.08); color: var(--muted); text-align: left; padding: 14px 16px;
+      font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.1em;
+    }
+    tbody td { padding: 14px 16px; border-top: 1px solid var(--border); font-size: 0.92rem; vertical-align: top; }
+    tbody tr:hover { background: rgba(96,165,250,0.05); }
+    .class-pill {
+      display: inline-flex; align-items: center; padding: 6px 10px; border-radius: 999px;
+      background: rgba(45,212,191,0.14); color: var(--primary); font-size: 0.78rem; font-weight: 700;
+      border: 1px solid rgba(45,212,191,0.18);
+    }
+    .empty {
+      min-height: 240px; display: flex; align-items: center; justify-content: center; text-align: center;
+      color: var(--muted); background: rgba(24,32,43,0.5); border: 1px dashed var(--border); border-radius: 14px; padding: 20px;
+    }
+    @media (max-width: 1160px) {
+      body { overflow: auto; }
+      .app { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; height: auto; }
+      .sidebar { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+      .header, .main { grid-column: 1; }
+      .top-grid, .bottom-grid { grid-template-columns: 1fr; }
+      .header { position: sticky; top: 0; z-index: 20; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 14l8-10 8 10"></path>
+            <circle cx="12" cy="14" r="3" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </div>
+        <div>
+          <h1>SAR Command Desk</h1>
+          <p>Dark-mode faculty demo interface</p>
+        </div>
+      </div>
+
+      <div class="side-block">
+        <div class="label">System status</div>
+        <div class="info-card"><strong>Detection pipeline</strong><span id="streamState">Waiting for inference stream</span></div>
+        <div class="info-card"><strong>Visual logic</strong><span>Each detected person is projected to a nearby estimated point using the drone GPS and the detection box center.</span></div>
+        <div class="info-card"><strong>Mission state</strong><span class="online">Demo ready</span></div>
+      </div>
+
+      <div class="side-block">
+        <div class="label">Map guide</div>
+        <div class="info-card"><strong>Teal pin</strong><span>Current drone position from AirSim GPS or projected mission origin.</span></div>
+        <div class="info-card"><strong>Red pin</strong><span>Estimated target location for a detected person.</span></div>
+        <div class="info-card"><strong>Amber circle</strong><span>Confidence-weighted hotspot around a target point.</span></div>
+      </div>
+    </aside>
+
+    <header class="header">
+      <div>
+        <h2>SAR Detection Dashboard</h2>
+        <p>Human detection, estimated field position, and response-oriented monitoring</p>
+      </div>
+      <div class="timestamp-box">
+        <div class="t-label">Last update</div>
+        <div class="t-value" id="headerTime">No data</div>
+      </div>
+    </header>
+
+    <main class="main">
+      <section class="top-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h3>Detection Heat Map</h3>
+              <p>Estimated person locations placed around the drone using projected offsets from each bounding box.</p>
+            </div>
+            <div class="pill">Dark geospatial view</div>
+          </div>
+          <div id="map"></div>
+          <div class="legend">
+            <span><i class="dot" style="background:#2dd4bf"></i>Drone</span>
+            <span><i class="dot" style="background:#fb7185"></i>Detected person</span>
+            <span><i class="dot" style="background:#fbbf24"></i>Hotspot ring</span>
+          </div>
+        </article>
+
+        <aside class="stats">
+          <div class="stat-card">
+            <div class="stat-label">Current Detection Info</div>
+            <div class="stat-value" id="count">0</div>
+            <div class="stat-note">Total detections in the active dashboard window.</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Timestamp</div>
+            <div class="stat-value" id="ts" style="font-size:1.2rem;">No data</div>
+            <div class="stat-note">Latest event time received from the detection pipeline.</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Location</div>
+            <div class="stat-value" id="loc" style="font-size:1.2rem;">No GPS</div>
+            <div class="stat-note">Drone reference point used for map projection.</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">High confidence</div>
+            <div class="stat-value" id="highConf">0</div>
+            <div class="stat-note">Detections above confidence threshold 0.75.</div>
+          </div>
+        </aside>
+      </section>
+
+      <section class="bottom-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h3>Mission Snapshot</h3>
+              <p>Faculty-friendly operational summary</p>
+            </div>
+          </div>
+          <dl class="snapshot">
+            <div class="snap-row"><dt>Timestamp</dt><dd id="snapTs">No data</dd></div>
+            <div class="snap-row"><dt>Location</dt><dd id="snapLoc">No GPS</dd></div>
+            <div class="snap-row"><dt>Total Detections</dt><dd id="snapCount">0</dd></div>
+            <div class="snap-row"><dt>Estimated Pins</dt><dd id="snapPins">0</dd></div>
+            <div class="snap-row"><dt>Projection Method</dt><dd>Image center to local ground offset</dd></div>
+          </dl>
+        </article>
+
+        <article class="panel">
+          <div class="panel-head">
+            <div>
+              <h3>Latest Detections</h3>
+              <p>Class, confidence, box coordinates, and region size</p>
+            </div>
+            <div class="pill">Recent 15</div>
+          </div>
+          <div id="tableContainer" class="table-shell">
+            <table>
+              <thead>
+                <tr>
+                  <th>Class</th>
+                  <th>Conf</th>
+                  <th>Box (x1,y1,x2,y2)</th>
+                  <th>Area</th>
+                </tr>
+              </thead>
+              <tbody id="detTable"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    const map = L.map('map', { zoomControl: true, attributionControl: true }).setView([17.7000, 83.3000], 18);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+      subdomains: 'abcd',
+      maxZoom: 20
+    }).addTo(map);
+
+    let droneMarker = null;
+    let personMarkers = [];
+    let hotspotLayers = [];
+
+    const droneIcon = L.divIcon({
+      className: 'drone-icon',
+      html: '<div style="width:18px;height:18px;border-radius:50%;background:#2dd4bf;border:3px solid rgba(15,21,29,0.95);box-shadow:0 0 0 8px rgba(45,212,191,0.18)"></div>',
+      iconSize: [18,18],
+      iconAnchor: [9,9]
+    });
+    const personIcon = L.divIcon({
+      className: 'person-icon',
+      html: '<div style="width:16px;height:16px;border-radius:50%;background:#fb7185;border:3px solid rgba(15,21,29,0.95);box-shadow:0 0 0 7px rgba(251,113,133,0.12)"></div>',
+      iconSize: [16,16],
+      iconAnchor: [8,8]
+    });
+
+    function prettyTime(ts) {
+      if (!ts) return 'No data';
+      const d = new Date(ts);
+      return isNaN(d.getTime()) ? ts : d.toLocaleString();
+    }
+
+    function formatCoord(lat, lon) {
+      if (lat === null || lon === null || lat === undefined || lon === undefined) return 'No GPS';
+      return `${Number(lat).toFixed(6)}, ${Number(lon).toFixed(6)}`;
+    }
+
+    function clearMapLayers() {
+      if (droneMarker) map.removeLayer(droneMarker);
+      personMarkers.forEach(m => map.removeLayer(m));
+      hotspotLayers.forEach(h => map.removeLayer(h));
+      personMarkers = [];
+      hotspotLayers = [];
+    }
+
+    async function fetchLive() {
+      try {
+        const res = await fetch('/live');
+        const data = await res.json();
+        const detections = data.detections || [];
+        const ts = prettyTime(data.timestamp);
+        const loc = data.location_text || formatCoord(data.drone_lat, data.drone_lon);
+
+        document.getElementById('headerTime').innerText = ts;
+        document.getElementById('ts').innerText = ts;
+        document.getElementById('loc').innerText = loc;
+        document.getElementById('count').innerText = data.num_detections || 0;
+        document.getElementById('highConf').innerText = data.high_confidence || 0;
+        document.getElementById('snapTs').innerText = ts;
+        document.getElementById('snapLoc').innerText = loc;
+        document.getElementById('snapCount').innerText = data.num_detections || 0;
+        document.getElementById('snapPins').innerText = detections.length;
+        document.getElementById('streamState').innerText = data.timestamp ? 'Receiving detections from AirSim mission loop' : 'Waiting for inference stream';
+
+        const tableContainer = document.getElementById('tableContainer');
+        if (!detections.length) {
+          tableContainer.innerHTML = '<div class="empty">No detection events available yet. Start the mission and post events to /detections.</div>';
+        } else {
+          tableContainer.innerHTML = `
+            <table>
+              <thead>
+                <tr>
+                  <th>Class</th>
+                  <th>Conf</th>
+                  <th>Box (x1,y1,x2,y2)</th>
+                  <th>Area</th>
+                </tr>
+              </thead>
+              <tbody id="detTable"></tbody>
+            </table>`;
+          const tbody = document.getElementById('detTable');
+          detections.forEach(det => {
+            const bbox = Array.isArray(det.bbox) && det.bbox.length === 4 ? `[${det.bbox.join(', ')}]` : 'N/A';
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td><span class="class-pill">${det.class_name || 'unknown'}</span></td>
+              <td>${Number(det.confidence || 0).toFixed(2)}</td>
+              <td>${bbox}</td>
+              <td>${det.area || '-'}</td>`;
+            tbody.appendChild(tr);
+          });
+        }
+
+        clearMapLayers();
+        if (data.drone_lat !== null && data.drone_lon !== null && data.drone_lat !== undefined && data.drone_lon !== undefined) {
+          droneMarker = L.marker([data.drone_lat, data.drone_lon], { icon: droneIcon }).addTo(map).bindPopup('Drone reference position');
+          map.setView([data.drone_lat, data.drone_lon], 18);
+
+          detections.forEach(det => {
+            const lat = det.det_lat ?? data.drone_lat;
+            const lon = det.det_lon ?? data.drone_lon;
+            const conf = Number(det.confidence || 0);
+            const marker = L.marker([lat, lon], { icon: personIcon }).addTo(map)
+              .bindPopup(`${det.class_name || 'object'}<br>Confidence: ${conf.toFixed(2)}<br>Area: ${det.area || '-'}<br>Source: ${det.source || 'estimated'}`);
+            personMarkers.push(marker);
+
+            const radius = Math.max(8, Math.min(24, 8 + (conf * 16)));
+            const hotspot = L.circle([lat, lon], {
+              radius: radius,
+              color: '#fbbf24',
+              fillColor: '#fbbf24',
+              fillOpacity: 0.16,
+              weight: 1.5
+            }).addTo(map);
+            hotspotLayers.push(hotspot);
+          });
+        }
+      } catch (err) {
+        console.error('Dashboard update failed:', err);
+      }
+    }
+
+    fetchLive();
+    setInterval(fetchLive, 1500);
+  </script>
+</body>
+</html> -->
